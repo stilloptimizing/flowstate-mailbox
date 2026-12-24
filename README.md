@@ -15,13 +15,13 @@ It is the ATLAS mailbox pattern (stilloptimizing/ATLAS `mailbox/`), with coffee 
 
 ## Tools
 
-| Tool                  | What it does                                                                                                                                                                           |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_coffee_context`  | Beans (not finished), grinders, brewers, water, recent brews with ratings, as last uploaded by the phone. Optional `bean_name` filter.                                                 |
-| `propose_brew`        | One brew: method, water, time required; dose, bean, grinder + setting, temperature, bloom, pours, rating, notes optional. Returns a proposal ID and a `flowstate://ADD_BREW` tap link. |
-| `propose_bean` | A new bag: name plus roaster, origin, process, variety, roast date, tasting notes, and optionally the recommended starting recipe (saved in the bean's note). |
-| `search_brews` | Read-only search over the whole uploaded brew history: bean, method, grinder, note text, similar coffees (roaster, origin, process, variety, including finished bags), minimum rating, date range; sort by rating, newest or oldest. Returns matches, count and average rating. |
-| `get_proposal_status` | Whether you applied or dismissed it.                                                                                                                                                   |
+| Tool                  | What it does                                                                                                                                                                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_coffee_context`  | Beans (not finished), grinders, brewers, water, recent brews with ratings, as last uploaded by the phone. Optional `bean_name` filter.                                                                                                                                          |
+| `propose_brew`        | One brew: method, water, time required; dose, bean, grinder + setting, temperature, bloom, pours, rating, notes optional. Returns a proposal ID and a `flowstate://ADD_BREW` tap link.                                                                                          |
+| `propose_bean`        | A new bag: name plus roaster, origin, process, variety, roast date, tasting notes, and optionally the recommended starting recipe (saved in the bean's note).                                                                                                                   |
+| `search_brews`        | Read-only search over the whole uploaded brew history: bean, method, grinder, note text, similar coffees (roaster, origin, process, variety, including finished bags), minimum rating, date range; sort by rating, newest or oldest. Returns matches, count and average rating. |
+| `get_proposal_status` | Whether you applied or dismissed it.                                                                                                                                                                                                                                            |
 
 ## Phone flow
 
