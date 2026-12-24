@@ -18,7 +18,7 @@
 // Setup (Cloudflare): bind a D1 database as DB and add the secret OWNER_CODE (12+ characters).
 // Proposals older than 30 days are deleted. The inventory snapshot is replaced on each upload.
 
-const VERSION = "flowstate-mailbox-1.0.0";
+const VERSION = "flowstate-mailbox-1.1.0";
 const PROTOCOL_VERSIONS = [
   "2025-11-25",
   "2025-06-18",
@@ -44,7 +44,8 @@ const SERVER_INSTRUCTIONS = `Flow State mailbox for the owner's Flow State coffe
 - Before recommending a recipe or answering about their gear or beans, call get_coffee_context: it holds their current beans, grinders (with burrs in the name or note), brewers, water and recent brews with ratings. Grind settings are only meaningful for the grinder they were recorded on.
 - To answer questions about past brews ("what worked best for this bean?"), call search_brews, e.g. with bean and sort: rating; it covers the whole history, not just recent brews.
 - When the user describes a brew they made ("18 g of X, 93 C, 45 s bloom, 3 pours..."), call propose_brew. Use names exactly as they appear in get_coffee_context when they match. Ask only if the dose, water or method is truly unclear.
-- When the user shows or describes a new bag, call propose_bean with what the bag and roaster say; don't invent details.
+- When the user shows or describes a new bag and wants a recipe: read the bag (look up the roaster's page if you can), call get_coffee_context for their gear and water, and search_brews for similar coffees (same roaster, origin or process) to learn from their history. Recommend an exact recipe for their own grinder and brewer: dose, ratio, temperature, grind setting, bloom, pour structure and target time.
+- Then offer to save it: propose_bean with what the bag and roaster say (don't invent details) plus the recipe, which is kept in the bean's note.
 - Nothing is saved until the user confirms in Flow State. Tell the user it's waiting in the app, and give them the link from the reply too: tapping it on their phone opens the same import.
 - For recommendations, separate what their own brew history shows from general guidance, and say how confident you are.`;
 
@@ -118,6 +119,42 @@ const POUR = {
   },
 };
 
+const RECIPE = {
+  type: "object",
+  additionalProperties: false,
+  required: ["method", "dose_g", "water_ml"],
+  description:
+    "A starting recipe recommended for this bean on the owner's own gear. It is saved in the bean's note, so later chats can see it.",
+  properties: {
+    method: TEXT(200, "Brewer / method name as in get_coffee_context"),
+    grinder: TEXT(200, "Grinder name as in get_coffee_context"),
+    grind_size: TEXT(100, "Setting on that grinder"),
+    dose_g: NUM(0, 200, "Coffee dose in grams"),
+    water_ml: NUM(0, 100000, "Total brew water in ml (grams)"),
+    temperature_c: NUM(0, 100, "Water temperature in Celsius"),
+    bloom_time_s: NUM(0, 3600, "Bloom time in seconds"),
+    pours: {
+      type: "array",
+      maxItems: 20,
+      items: POUR,
+      description: "Pour structure in order, including the bloom pour",
+    },
+    target_brew_time_s: NUM(0, 86400, "Target total brew time in seconds"),
+    why: TEXT(
+      1000,
+      "Short reasoning: what in the bag, the owner's history or general guidance led here",
+    ),
+    confidence: { type: "string", enum: ["low", "medium", "high"] },
+  },
+};
+
+const WRITE_HINTS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
 const TOOLS = [
   {
     name: "get_coffee_context",
@@ -145,6 +182,7 @@ const TOOLS = [
   {
     name: "propose_brew",
     title: "Propose a brew to log",
+    annotations: WRITE_HINTS,
     description:
       "Sends one brew to Flow State. The owner confirms it in the app before it is saved; missing beans, grinders or brewers are offered for creation there.",
     inputSchema: {
@@ -214,13 +252,14 @@ const TOOLS = [
     name: "propose_bean",
     title: "Propose a new bag of beans",
     description:
-      "Sends a new bean to Flow State, from a bag photo or a roaster's description. The owner confirms it in the app before it is saved.",
+      "Sends a new bean to Flow State, from a bag photo or a roaster's description, optionally with the starting recipe you recommended. The owner confirms it in the app before it is saved.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       required: ["idempotency_key", "bean"],
-      properties: { idempotency_key: IDEMPOTENCY, bean: BEAN },
+      properties: { idempotency_key: IDEMPOTENCY, bean: BEAN, recipe: RECIPE },
     },
+    annotations: WRITE_HINTS,
   },
   {
     name: "search_brews",
@@ -235,6 +274,10 @@ const TOOLS = [
         method: TEXT(200, "Brewer / method name contains this text"),
         grinder: TEXT(200, "Grinder name contains this text"),
         text: TEXT(200, "Note contains this text, e.g. a tasting word"),
+        coffee: TEXT(
+          200,
+          "Find brews of similar coffees: matches the bean's roaster, origin, region, variety, process, roast or roaster's notes, including finished bags (e.g. 'Kenya', 'anaerobic', 'Gesha')",
+        ),
         min_rating: NUM(0, 10, "Only brews rated at least this (owner scale)"),
         since: {
           type: "string",
@@ -938,6 +981,10 @@ const TOOL_HANDLERS = {
 
   async propose_bean(args, ctx) {
     const bean = handoffBean(args.bean);
+    if (args.recipe) {
+      const text = recipeText(args.recipe);
+      bean.note = bean.note ? `${bean.note}\n\n${text}` : text;
+    }
     if (Object.keys(bean).length < 2)
       throw new ToolProblem(
         "Not saved. Give at least one detail besides the name (roaster, origin, process...), so Flow State can create the bean.",
@@ -989,9 +1036,33 @@ const TOOL_HANDLERS = {
         .toLowerCase()
         .includes(needle.trim().toLowerCase());
     const day = (b) => String(b.date || "").slice(0, 10);
+    let similar = null;
+    if (args.coffee) {
+      const beans = [
+        ...(Array.isArray(body.beans) ? body.beans : []),
+        ...(Array.isArray(body.past_beans) ? body.past_beans : []),
+      ];
+      const facts = (x) =>
+        [
+          x.roaster,
+          x.roast,
+          x.aromatics,
+          ...(x.origins || []).flatMap((o) => [
+            o.country,
+            o.region,
+            o.farm,
+            o.variety,
+            o.processing,
+          ]),
+        ].join(" ");
+      similar = new Set(
+        beans.filter((x) => has(facts(x), args.coffee)).map((x) => x.name),
+      );
+    }
     let found = all.filter(
       (b) =>
         has(b.bean, args.bean) &&
+        (!similar || similar.has(b.bean)) &&
         has(b.method, args.method) &&
         has(b.grinder, args.grinder) &&
         has(b.note, args.text) &&
@@ -1174,6 +1245,42 @@ function pourText(p) {
       ? `${Math.floor(p.start_s / 60)}:${String(Math.round(p.start_s % 60)).padStart(2, "0")} `
       : "";
   return `${at}${p.water_g} g${p.note ? ` (${p.note.trim()})` : ""}`;
+}
+
+// Human-readable, so it reads well in the bean's note in the app and in later chats.
+function recipeText(r) {
+  const head = [
+    `Recommended recipe (${new Date().toISOString().slice(0, 10)}):`,
+    r.method,
+    `${r.dose_g} g : ${r.water_ml} g`,
+    r.dose_g > 0 ? `(1:${(r.water_ml / r.dose_g).toFixed(1)})` : "",
+    r.temperature_c !== undefined ? `${r.temperature_c} °C` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const lines = [head];
+  if (r.grinder || r.grind_size)
+    lines.push(
+      `Grind: ${[r.grinder, r.grind_size].filter(Boolean).join(" @ ")}`,
+    );
+  if (r.bloom_time_s !== undefined) lines.push(`Bloom: ${r.bloom_time_s} s`);
+  if (r.pours && r.pours.length)
+    lines.push(
+      "Pours: " +
+        r.pours
+          .map(
+            (p) =>
+              `${p.start_s !== undefined ? `${p.start_s}s ` : ""}${p.water_g} g${p.note ? ` (${p.note})` : ""}`,
+          )
+          .join(", "),
+    );
+  if (r.target_brew_time_s !== undefined)
+    lines.push(
+      `Target time: ${Math.floor(r.target_brew_time_s / 60)}:${String(r.target_brew_time_s % 60).padStart(2, "0")}`,
+    );
+  if (r.why) lines.push(`Why: ${r.why}`);
+  if (r.confidence) lines.push(`Confidence: ${r.confidence}`);
+  return lines.join("\n");
 }
 
 function handoffBean(x) {
