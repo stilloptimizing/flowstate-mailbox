@@ -56,7 +56,7 @@ const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabiliti
 check(init.body.result && init.body.result.serverInfo.name === "flowstate-mailbox", "initialize", init.body);
 const list = await rpc("tools/list", {});
 const names = list.body.result.tools.map((t) => t.name).sort();
-check(JSON.stringify(names) === JSON.stringify(["get_coffee_context", "get_proposal_status", "propose_bean", "propose_brew"]), "tools listed", names);
+check(JSON.stringify(names) === JSON.stringify(["get_coffee_context", "get_proposal_status", "propose_bean", "propose_brew", "search_brews"]), "tools listed", names);
 
 // --- context before pairing
 const ctx0 = await call("get_coffee_context", {});
@@ -78,12 +78,26 @@ const snapshot = {
   brews: [
     { date: "2026-12-10T08:00:00Z", bean: "Test Ethiopia Washed", method: "Test V60", grinder: "Test Grinder SSP MP", grind_size: "5.2", rating: 4 },
     { date: "2026-12-09T08:00:00Z", bean: "Other bean", method: "Test V60", rating: 3 },
+    { date: "2026-11-20T08:00:00Z", bean: "Test Ethiopia Washed", method: "Test Orea", grinder: "Test Grinder SSP MP", grind_size: "5.8", rating: 5, note: "Juicy, jasmine" },
+    { date: "2026-11-18T08:00:00Z", bean: "Test Ethiopia Washed", method: "Test V60", grinder: "Other Grinder", grind_size: "22", rating: 2, note: "Bitter" },
+    { date: "2026-11-15T08:00:00Z", bean: "Test Ethiopia Washed", method: "Test V60", grinder: "Test Grinder SSP MP", grind_size: "5.0" },
   ],
 };
 const put = await j("/app/context", { method: "PUT", headers: dev, body: JSON.stringify(snapshot) });
 check(put.status === 200 && put.body.ok, "inventory uploaded");
 const ctx1 = await call("get_coffee_context", { bean_name: "ethiopia" });
-check(ctx1.structuredContent && ctx1.structuredContent.brews.length === 1 && ctx1.structuredContent.beans.length === 1, "context filtered by bean", ctx1);
+check(ctx1.structuredContent && ctx1.structuredContent.brews.length === 4 && ctx1.structuredContent.beans.length === 1, "context filtered by bean", ctx1);
+const unknownSearch = await call("search_brews", { sort: "best" });
+check(unknownSearch.isError === true && /rating, newest, oldest/.test(unknownSearch.content[0].text), "search_brews rejects unknown sort");
+const best = (await call("search_brews", { bean: "ethiopia", sort: "rating" })).structuredContent;
+check(best && best.history_size === 5 && best.matches === 4 && best.rated_matches === 3 && best.average_rating === 3.7, "search_brews counts and average", best);
+check(best.brews.map((b) => b.rating ?? 0).join(",") === "5,4,2,0" && best.brews[0].grind_size === "5.8", "search_brews sorts best first", best.brews);
+const filtered = (await call("search_brews", { bean: "ethiopia", grinder: "ssp", min_rating: 4, limit: 1 })).structuredContent;
+check(filtered.matches === 2 && filtered.brews.length === 1 && filtered.brews[0].rating === 4, "search_brews filters grinder, rating and limit", filtered);
+const dated = (await call("search_brews", { since: "2026-11-16", until: "2026-11-30", text: "JASMINE" })).structuredContent;
+check(dated.matches === 1 && dated.brews[0].method === "Test Orea", "search_brews filters dates and note text", dated);
+const oldest = (await call("search_brews", { sort: "oldest", limit: 1 })).structuredContent;
+check(oldest.brews[0].date === "2026-11-15T08:00:00Z", "search_brews oldest first", oldest.brews);
 const unpaired = await j("/app/inbox", { headers: { Authorization: "Bearer " + "x".repeat(43) } });
 check(unpaired.status === 401, "app API needs device token");
 

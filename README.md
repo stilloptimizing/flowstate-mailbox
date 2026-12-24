@@ -20,6 +20,7 @@ It is the ATLAS mailbox pattern (stilloptimizing/ATLAS `mailbox/`), with coffee 
 | `get_coffee_context`  | Beans (not finished), grinders, brewers, water, recent brews with ratings, as last uploaded by the phone. Optional `bean_name` filter.                                                 |
 | `propose_brew`        | One brew: method, water, time required; dose, bean, grinder + setting, temperature, bloom, pours, rating, notes optional. Returns a proposal ID and a `flowstate://ADD_BREW` tap link. |
 | `propose_bean`        | A new bag: name plus roaster, origin, process, variety, roast date, tasting notes...                                                                                                   |
+| `search_brews` | Read-only search over the whole uploaded brew history: bean, method, grinder, note text, minimum rating, date range; sort by rating, newest or oldest. Returns matches, count and average rating. |
 | `get_proposal_status` | Whether you applied or dismissed it.                                                                                                                                                   |
 
 ## Phone flow
@@ -52,7 +53,7 @@ Without the button: `npx wrangler deploy` (creates the database), then
 npm ci
 echo 'OWNER_CODE=local-owner-code-0123456789' > .dev.vars
 npx wrangler dev --local --port 8787 --ip 127.0.0.1   # terminal 1
-node test/mailbox-test.mjs                              # terminal 2: expect "35 checks passed, 0 failed"
+node test/mailbox-test.mjs                              # terminal 2: expect "41 checks passed, 0 failed"
 ```
 
 Run the test only against a local Worker. Delete `.wrangler/` to start from an empty database.
